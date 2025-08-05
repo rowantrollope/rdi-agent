@@ -1,0 +1,15 @@
+id: travel_advisories
+source:
+  tool: AdvisoryTool
+  method: GET
+  endpoint: https://travel.state.gov/content/travel/en/traveladvisories.json
+  timeout: 45
+extract:
+  path: $.data[*]
+  type: jsonpath
+  default: []
+target:
+  redis_key: travel:advisories
+  data_type: JSON
+ttl: 3600
+enabled: true

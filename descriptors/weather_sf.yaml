@@ -1,0 +1,20 @@
+id: weather_sf
+source:
+  tool: WeatherTool
+  method: GET
+  endpoint: https://api.openweathermap.org/data/2.5/weather
+  params:
+    q: "San Francisco"
+    appid: "your_api_key_here"
+    units: "metric"
+  timeout: 30
+extract:
+  path: $.current
+  type: jsonpath
+  default: {}
+target:
+  redis_key: weather:sf
+  data_type: HASH
+ttl: 600
+enabled: true
+etag_header: etag

@@ -1,0 +1,333 @@
+{% extends "base.html" %}
+
+{% block title %}Descriptors - RDI Agent{% endblock %}
+
+{% block content %}
+<div class="row mb-4">
+    <div class="col-12">
+        <h1 class="h2 mb-3">
+            <i class="fas fa-file-alt me-2"></i>Descriptors
+        </h1>
+    </div>
+</div>
+
+<div class="row">
+    <div class="col-12">
+        <div class="card">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <h5 class="mb-0">
+                    <i class="fas fa-cog me-2"></i>Descriptor Configuration
+                </h5>
+                <button class="btn btn-sm btn-outline-secondary" onclick="refreshDescriptors()">
+                    <i class="fas fa-sync-alt"></i> Refresh
+                </button>
+            </div>
+            <div class="card-body">
+                <div id="descriptors-list">
+                    <div class="text-center">
+                        <div class="spinner-border spinner-border-sm" role="status">
+                            <span class="visually-hidden">Loading...</span>
+                        </div>
+                        Loading descriptors...
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Descriptor Details Modal -->
+<div class="modal fade" id="descriptorModal" tabindex="-1">
+    <div class="modal-dialog modal-xl">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">Descriptor Details</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <div class="row">
+                    <div class="col-md-6">
+                        <h6 class="fw-bold">Configuration</h6>
+                        <pre id="descriptor-config" class="bg-light p-3 rounded" style="height: 400px; overflow-y: auto;"></pre>
+                    </div>
+                    <div class="col-md-6">
+                        <h6 class="fw-bold">Runtime Status</h6>
+                        <div id="descriptor-status" class="bg-light p-3 rounded" style="height: 400px; overflow-y: auto;">
+                            <div class="text-center text-muted">Select a descriptor to view status</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
+                <button type="button" class="btn btn-primary" id="force-refresh-btn" onclick="forceRefreshFromModal()">
+                    <i class="fas fa-play"></i> Force Refresh
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let currentModalDescriptorId = null;
+let allDescriptors = {};
+let allStatuses = {};
+
+// Load data on page load
+document.addEventListener('DOMContentLoaded', function() {
+    refreshDescriptors();
+});
+
+async function refreshDescriptors() {
+    try {
+        // Fetch both status and descriptor info
+        const [statusResponse] = await Promise.all([
+            fetch('/api/v1/status')
+        ]);
+        
+        const statusData = await statusResponse.json();
+        allStatuses = statusData.descriptors;
+        
+        displayDescriptors();
+        
+    } catch (error) {
+        console.error('Error fetching descriptors:', error);
+        document.getElementById('descriptors-list').innerHTML = 
+            `<div class="alert alert-danger">Error loading descriptors: ${error.message}</div>`;
+    }
+}
+
+function displayDescriptors() {
+    const container = document.getElementById('descriptors-list');
+    
+    if (Object.keys(allStatuses).length === 0) {
+        container.innerHTML = '<div class="text-center text-muted">No descriptors found</div>';
+        return;
+    }
+    
+    const descriptorCards = Object.entries(allStatuses).map(([id, status]) => {
+        const statusBadge = getStatusBadge(status);
+        const lastSuccess = status.last_success ? new Date(status.last_success).toLocaleString() : 'Never';
+        const nextRun = status.next_run ? new Date(status.next_run).toLocaleString() : 'Not scheduled';
+        
+        return `
+            <div class="card mb-3">
+                <div class="card-body">
+                    <div class="row align-items-center">
+                        <div class="col-md-4">
+                            <h5 class="card-title mb-1">
+                                <i class="fas fa-file-code me-2"></i>${id}
+                            </h5>
+                            ${statusBadge}
+                        </div>
+                        <div class="col-md-4">
+                            <small class="text-muted d-block">Last Success</small>
+                            <span class="fw-bold">${lastSuccess}</span>
+                            <small class="text-muted d-block mt-1">Next Run</small>
+                            <span>${nextRun}</span>
+                        </div>
+                        <div class="col-md-2">
+                            ${status.consecutive_failures > 0 ? 
+                                `<small class="text-muted d-block">Failures</small>
+                                <span class="badge bg-danger">${status.consecutive_failures}</span>` :
+                                '<span class="text-success"><i class="fas fa-check-circle"></i> Healthy</span>'
+                            }
+                        </div>
+                        <div class="col-md-2 text-end">
+                            <button class="btn btn-sm btn-outline-primary me-1" 
+                                    onclick="showDescriptorDetails('${id}')" title="View Details">
+                                <i class="fas fa-eye"></i>
+                            </button>
+                            <button class="btn btn-sm btn-outline-success" 
+                                    onclick="quickForceRefresh('${id}')" title="Force Refresh">
+                                <i class="fas fa-play"></i>
+                            </button>
+                        </div>
+                    </div>
+                    ${status.last_error ? 
+                        `<div class="row mt-2">
+                            <div class="col-12">
+                                <div class="alert alert-danger alert-sm mb-0">
+                                    <strong>Last Error:</strong> ${status.last_error}
+                                </div>
+                            </div>
+                        </div>` : ''
+                    }
+                </div>
+            </div>
+        `;
+    }).join('');
+    
+    container.innerHTML = descriptorCards;
+}
+
+function getStatusBadge(status) {
+    if (!status.enabled) {
+        return '<span class="badge bg-secondary">Disabled</span>';
+    }
+    if (status.last_error) {
+        return '<span class="badge bg-danger">Error</span>';
+    }
+    if (status.consecutive_failures > 0) {
+        return '<span class="badge bg-warning">Warning</span>';
+    }
+    return '<span class="badge bg-success">Active</span>';
+}
+
+async function showDescriptorDetails(descriptorId) {
+    currentModalDescriptorId = descriptorId;
+    
+    try {
+        // Get detailed status for this descriptor
+        const response = await fetch(`/api/v1/status/${descriptorId}`);
+        const detailStatus = await response.json();
+        
+        // Show configuration (we'll simulate this since we don't have access to the raw YAML)
+        const configDisplay = generateConfigDisplay(descriptorId, detailStatus);
+        document.getElementById('descriptor-config').textContent = configDisplay;
+        
+        // Show runtime status
+        const statusDisplay = generateStatusDisplay(detailStatus);
+        document.getElementById('descriptor-status').innerHTML = statusDisplay;
+        
+        // Update force refresh button
+        document.getElementById('force-refresh-btn').disabled = !detailStatus.enabled;
+        
+        new bootstrap.Modal(document.getElementById('descriptorModal')).show();
+        
+    } catch (error) {
+        console.error('Error fetching descriptor details:', error);
+        showAlert(`Error loading descriptor details: ${error.message}`, 'danger');
+    }
+}
+
+function generateConfigDisplay(descriptorId, status) {
+    // Since we don't have access to the raw YAML, we'll show what we know
+    return `# Descriptor: ${descriptorId}
+# This is a simulated view of the descriptor configuration
+# The actual YAML file would contain source, extract, target, and ttl configuration
+
+id: ${descriptorId}
+enabled: ${status.enabled}
+
+# Configuration details are stored in the YAML files
+# located in the descriptors/ directory
+
+# Runtime Information:
+# - Last Run: ${status.last_run || 'Never'}
+# - Last Success: ${status.last_success || 'Never'}  
+# - Next Run: ${status.next_run || 'Not scheduled'}
+# - Consecutive Failures: ${status.consecutive_failures}`;
+}
+
+function generateStatusDisplay(status) {
+    const formatDate = (dateStr) => dateStr ? new Date(dateStr).toLocaleString() : 'Never';
+    
+    return `
+        <div class="row">
+            <div class="col-sm-6 mb-3">
+                <strong>Enabled:</strong><br>
+                <span class="badge ${status.enabled ? 'bg-success' : 'bg-secondary'}">
+                    ${status.enabled ? 'Yes' : 'No'}
+                </span>
+            </div>
+            <div class="col-sm-6 mb-3">
+                <strong>Consecutive Failures:</strong><br>
+                <span class="badge ${status.consecutive_failures > 0 ? 'bg-danger' : 'bg-success'}">
+                    ${status.consecutive_failures}
+                </span>
+            </div>
+        </div>
+        
+        <div class="mb-3">
+            <strong>Last Run:</strong><br>
+            <code>${formatDate(status.last_run)}</code>
+        </div>
+        
+        <div class="mb-3">
+            <strong>Last Success:</strong><br>
+            <code>${formatDate(status.last_success)}</code>
+        </div>
+        
+        <div class="mb-3">
+            <strong>Next Run:</strong><br>
+            <code>${formatDate(status.next_run)}</code>
+        </div>
+        
+        ${status.backoff_until ? `
+            <div class="mb-3">
+                <strong>Backoff Until:</strong><br>
+                <code class="text-warning">${formatDate(status.backoff_until)}</code>
+            </div>
+        ` : ''}
+        
+        ${status.etag ? `
+            <div class="mb-3">
+                <strong>ETag:</strong><br>
+                <code class="text-muted">${status.etag}</code>
+            </div>
+        ` : ''}
+        
+        ${status.timestamp ? `
+            <div class="mb-3">
+                <strong>Timestamp:</strong><br>
+                <code class="text-muted">${status.timestamp}</code>
+            </div>
+        ` : ''}
+        
+        ${status.last_error ? `
+            <div class="mb-3">
+                <strong>Last Error:</strong><br>
+                <div class="alert alert-danger alert-sm">
+                    <code>${status.last_error}</code>
+                </div>
+            </div>
+        ` : ''}
+    `;
+}
+
+async function quickForceRefresh(descriptorId) {
+    try {
+        const response = await fetch(`/api/v1/force/${descriptorId}`, {
+            method: 'POST'
+        });
+        
+        if (response.ok) {
+            showAlert(`Force refresh initiated for ${descriptorId}`, 'success');
+            setTimeout(refreshDescriptors, 2000);
+        } else {
+            const error = await response.text();
+            showAlert(`Error: ${error}`, 'danger');
+        }
+    } catch (error) {
+        showAlert(`Error: ${error.message}`, 'danger');
+    }
+}
+
+async function forceRefreshFromModal() {
+    if (!currentModalDescriptorId) return;
+    
+    await quickForceRefresh(currentModalDescriptorId);
+    bootstrap.Modal.getInstance(document.getElementById('descriptorModal')).hide();
+}
+
+function showAlert(message, type) {
+    const alertDiv = document.createElement('div');
+    alertDiv.className = `alert alert-${type} alert-dismissible fade show`;
+    alertDiv.innerHTML = `
+        ${message}
+        <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+    `;
+    
+    document.querySelector('main').insertBefore(alertDiv, document.querySelector('main').firstChild);
+    
+    setTimeout(() => {
+        if (alertDiv.parentNode) {
+            alertDiv.remove();
+        }
+    }, 5000);
+}
+</script>
+{% endblock %}
